@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ネットワーク利用制限チェッカー</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
+  <style>
+    /* ========== レイアウト ========== */
+    .heading-border {
+      border-left: 4px solid #fff;
+      padding-left: 0.5em;
+      font-weight: bold;
+      font-size: 1.1em;
+      margin-bottom: 0.75em;
+    }
+    .heading-border.has-text-warning-light {
+      border-left-color: #ffdd57;
+    }
+    .break-word { word-break: break-all; }
+
+    /* ========== 結果テーブル ========== */
+    .result-table th,
+    .result-table td {
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .result-scroll { overflow-x: auto; }
+
+    /* ========== ステータスバッジ ========== */
+    .status-badge {
+      display: inline-block;
+      min-width: 2.5em;
+      text-align: center;
+      font-weight: bold;
+      padding: 0.1em 0.5em;
+      border-radius: 4px;
+    }
+    .status-ok      { background-color: #48c78e; color: #fff; }
+    .status-ng      { background-color: #f14668; color: #fff; }
+    .status-unknown { background-color: #dbdbdb; color: #363636; }
+    .status-other   { background-color: #ffe08a; color: #363636; }
+
+    /* ========== ローディング ========== */
+    .loading-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(255, 255, 255, 0.75);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+    }
+    .spinner {
+      width: 3rem;
+      height: 3rem;
+      border: 4px solid #dbdbdb;
+      border-top-color: #3273dc;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ========== キャリアチェックボックス ========== */
+    .carrier-checkboxes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5em;
+      margin-bottom: 0.75em;
+    }
+    .carrier-checkbox-item {
+      display: flex;
+      align-items: center;
+      gap: 0.3em;
+      cursor: pointer;
+    }
+    .carrier-checkbox-item input[type="checkbox"] {
+      cursor: pointer;
+    }
+
+    /* ========== その他 ========== */
+    .processed-at {
+      font-size: 0.85em;
+      color: #888;
+      margin-bottom: 0.5em;
+    }
+    footer.footer { padding: 1.5rem; }
+  </style>
+</head>
+<body>
+
+<!-- ローディングオーバーレイ -->
+<div id="loading-overlay" class="loading-overlay" style="display:none;">
+  <div class="spinner"></div>
+</div>
+
+<!-- ナビゲーションバー -->
+<header class="global-header">
+  <nav class="navbar has-shadow is-spaced" itemscope itemtype="http://schema.org/SiteNavigationElement">
+    <div class="container is-fluid">
+      <div class="navbar-brand">
+        <a class="navbar-item is-size-4" href="/" itemprop="url">
+          <span itemprop="name">IMEI チェッカー</span>
+        </a>
+        <div class="navbar-burger burger" id="navbar-burger" data-target="nav-header-menu">
+          <span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <div class="navbar-menu" id="nav-header-menu">
+        <ul class="navbar-end">
+          <li class="navbar-item">
+            <a class="nav-link" href="/" itemprop="url"><span itemprop="name">Home</span></a>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </nav>
+</header>
+
+<!-- メインコンテンツ -->
+<main id="main" role="main">
+
+  <!-- ヒーローセクション -->
+  <section class="hero">
+    <div class="hero-body">
+      <div class="container is-fluid">
+        <h1 class="title is-size-5">ネットワーク利用制限チェッカー</h1>
+        <p>端末にネットワーク利用制限が掛かる恐れがあるかを最大<span id="imei-limit-display">20</span>件同時にチェックできます。</p>
+        <p>オークションでキャリアが明記されていない場合などにご利用ください。</p>
+        <p id="supported-carriers-text">対応キャリア: 読み込み中...</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- メインセクション -->
+  <section class="section">
+    <div class="container is-fluid">
+
+      <!-- パンくずリスト -->
+      <nav class="breadcrumb" aria-label="breadcrumbs">
+        <ul>
+          <li><a href="/">Home</a></li>
+          <li class="is-active"><a href="#" aria-current="page">ネットワーク利用制限チェッカー</a></li>
+        </ul>
+      </nav>
+
+      <div class="columns is-multiline">
+
+        <!-- ===== IMEI入力フォーム ===== -->
+        <div class="column is-6">
+          <div class="box">
+            <form id="imei-form" onsubmit="return false;">
+
+              <p class="title is-4">
+                <label for="imei">IMEI入力</label>
+              </p>
+
+              <!-- キャリア選択チェックボックス -->
+              <div id="carrier-checkboxes-container" class="carrier-checkboxes" style="display:none;"></div>
+
+              <!-- テキストエリア -->
+              <div class="field">
+                <div class="control">
+                  <textarea
+                    class="textarea"
+                    placeholder="IMEI(15桁)"
+                    id="imei"
+                    rows="5"
+                    oninput="onImeiInput()"
+                  ></textarea>
+                </div>
+                <ul class="level is-mobile" style="margin-top:0.5em;">
+                  <li class="level-left">
+                    <p class="level-item">
+                      IMEI: <span id="imei-count" class="has-text-success">&nbsp;0&nbsp;</span>
+                      / <span id="imei-limit">20</span> 件
+                    </p>
+                  </li>
+                  <li class="level-right">
+                    <p id="invalid-imei-text" class="level-item has-text-success">無効なIMEI: 0件</p>
+                  </li>
+                </ul>
+              </div>
+
+              <!-- メンテナンス中通知 -->
+              <div id="maintenance-msg" class="notification is-warning" style="display:none;">
+                現在メンテナンス中です。しばらくお待ちください。
+              </div>
+
+              <!-- 非対応ブラウザ通知 -->
+              <div id="unsupported-msg" class="notification is-danger" style="display:none;">
+                お使いのブラウザは対応していません。最新のブラウザをご利用ください。
+              </div>
+
+              <!-- 送信ボタン -->
+              <div class="field">
+                <div class="control">
+                  <button
+                    id="submit-btn"
+                    class="button is-link is-medium is-fullwidth"
+                    disabled
+                    onclick="submitIMEI()"
+                  >予約する</button>
+                </div>
+              </div>
+
+              <!-- 再試行ボタン（結果取得失敗時） -->
+              <div id="retry-container" style="display:none;" class="field">
+                <div class="control">
+                  <button class="button is-warning is-fullwidth" onclick="retryRetrieve()">
+                    再試行する
+                  </button>
+                </div>
+              </div>
+
+            </form>
+          </div>
+        </div>
+
+        <!-- ===== メッセージ・結果表示エリア ===== -->
+        <div class="column is-6" id="result-area" style="display:none;">
+
+          <!-- メッセージカード -->
+          <div id="message-card" class="card" style="display:none;">
+            <header class="card-header">
+              <p class="card-header-title">メッセージ</p>
+            </header>
+            <div class="card-content" id="message-content"></div>
+          </div>
+
+          <!-- 処理中カード -->
+          <div id="processing-card" class="card" style="display:none; margin-top:1em;">
+            <header class="card-header">
+              <p class="card-header-title">処理中...</p>
+            </header>
+            <div class="card-content">
+              <p>チェック結果を取得しています。しばらくお待ちください。</p>
+              <progress class="progress is-link is-small" max="100">処理中</progress>
+            </div>
+          </div>
+
+          <!-- チェック結果カード -->
+          <div id="check-result-card" class="card" style="display:none; margin-top:1em;">
+            <header class="card-header">
+              <p class="card-header-title">チェック結果</p>
+            </header>
+            <div class="card-content">
+              <p class="processed-at" id="processed-at-text"></p>
+              <div class="result-scroll">
+                <table class="table is-bordered is-striped is-hoverable result-table" id="result-table">
+                  <thead id="result-thead"></thead>
+                  <tbody id="result-tbody"></tbody>
+                </table>
+              </div>
+              <div class="buttons" style="margin-top:1em;">
+                <button class="button is-success is-small" onclick="exportCSV()">
+                  CSVダウンロード
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- フッター情報セクション -->
+  <section class="section has-background-dark has-text-light">
+    <div class="container is-fluid">
+      <div class="columns">
+        <div class="column is-6">
+          <p class="heading-border">主な更新</p>
+          <ul id="updates-list"></ul>
+        </div>
+        <div class="column is-6">
+          <p class="heading-border has-text-warning-light">注意事項</p>
+          <ul>
+            <li class="has-text-warning-light break-word">※のいずれかで始まるIMEIのみサポートしています。</li>
+            <li class="has-text-warning-light">※未受取のチェック結果は数日後に削除します。</li>
+            <li>※－以外の判定結果は1つのキャリアからしか返ってこないはずですが、稀に複数のキャリアから返ってくる場合があります。</li>
+            <li>※メンテナンスなどが原因で判定結果がエラーになる場合があります。その際は時間をおいて再度お試しください。</li>
+            <li>※予約後に1時間以上処理中の状態で止まった場合は順番待ちに戻るようにしました。</li>
+            <li>※万年ベータ版のようなものです。いつ使えなくなるかわかりません。あらかじめご了承ください。</li>
+            <li class="has-text-warning-light has-text-weight-bold">※SIMロックフリーかどうかを判定することはできません。</li>
+            <li class="has-text-weight-bold">※実際の結果と異なる場合があります。あくまで目安としてお使いください。</li>
+            <li>※一回のリクエストで投げられるIMEIの数は20個までです。</li>
+            <li class="has-text-warning-light has-text-weight-bold">※本サービスをマクロやプログラムなどから使用する行為は禁止します。</li>
+            <li class="has-text-warning-light has-text-weight-bold">※現時点では商用利用は注意事項さえ守っていただければ、特に制限していません。</li>
+            <li>※本サービスはCookieを利用しています。Cookieを有効にしてご利用ください。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="has-text-centered">
+    <small>&copy; IMEI Checker</small>
+  </div>
+</footer>
+
+<script>
+// ================================================================
+// 【設定】サーバーのベースURLをここで指定してください
+// 例: const API_BASE = 'https://api.example.com';
+//     同一オリジンの場合は空文字のままでOKです
+// ================================================================
+const API_BASE = '';
+
+// APIパス（サーバー側の実装に合わせて変更してください）
+const API_CONFIG_PATH   = '/api/imeiChecker/config/';
+const API_RETRIEVE_PATH = '/api/imeiChecker/retrieve/';
+
+// ================================================================
+// アプリケーション状態
+// ================================================================
+const STATE = {
+  loading: false,
+  carriers: [],
+  checkCarriers: [],
+  statuses: {},
+  updates: [],
+  displayUpdateCount: 10,
+  imeiPostLimit: 20,
+  supportedImeiRBI: [],
+  underMaintenance: false,
+  unsupported: false,
+  isActivateReCAPTCHA: false,
+  isDisableAppleLink: false,
+  isDirect: false,
+  captchaKey: '',
+  apiPath: '',
+  hash: '',
+  intervalId: null,
+  retryInterval: 30000,
+  canRetryRetrieve: false,
+  message: '',
+  checkResult: {},
+  processedAt: '',
+};
+
+// ================================================================
+// ユーティリティ
+// ================================================================
+
+/** LocalStorageのJSON読み書き */
+function lsGet(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch(e) { return null; }
+}
+function lsSet(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch(e) {}
+}
+
+/**
+ * IMEIのLuhnアルゴリズム検証
+ * @param {string} imei - 15桁の数字文字列
+ * @returns {boolean}
+ */
+function isValidIMEI(imei) {
+  if (!/^\d{15}$/.test(imei)) return false;
+  let sum = 0;
+  for (let i = 0; i < 15; i++) {
+    let digit = parseInt(imei[i], 10);
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * テキストエリアの内容をパースしてIMEIリストを返す
+ * @param {string} text
+ * @returns {{ valid: Object, invalid: string[], count: number }}
+ */
+function parseIMEIs(text) {
+  const lines = text.split('\n');
+  const valid = {};
+  const invalid = [];
+  let count = 0;
+  for (const line of lines) {
+    const imei = line.trim();
+    if (imei === '') continue;
+    if (isValidIMEI(imei)) {
+      if (typeof valid[imei] === 'undefined') {
+        valid[imei] = true;
+        count++;
+      }
+    } else {
+      invalid.push(imei);
+    }
+  }
+  return { valid, invalid, count };
+}
+
+/** HTTPエラーメッセージを返す */
+function getErrorMessage(response) {
+  if (!response) return 'ネットワークエラーが発生しました。';
+  if (response.status === 403) return 'アクセスが拒否されました。';
+  if (response.status === 429) return 'リクエストが多すぎます。しばらくお待ちください。';
+  if (response.status >= 500) return 'サーバーエラーが発生しました。時間をおいて再度お試しください。';
+  return `エラーが発生しました（${response.status}）。`;
+}
+
+// ================================================================
+// API通信
+// ================================================================
+
+/**
+ * APIリクエストを送信する
+ * @param {string} method - 'GET' | 'POST'
+ * @param {string} path   - APIパス（/api/... 形式）
+ * @param {Object} [data] - POSTボディ
+ * @returns {Promise<Object>}
+ */
+async function apiFetch(method, path, data) {
+  const url = API_BASE + path;
+  const options = {
+    method: method.toUpperCase(),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    credentials: 'include',
+  };
+  if (data) options.body = JSON.stringify(data);
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.response = res;
+    throw err;
+  }
+  return res.json();
+}
+
+// ================================================================
+// ローディング制御
+// ================================================================
+function setLoading(flag) {
+  STATE.loading = flag;
+  document.getElementById('loading-overlay').style.display = flag ? 'flex' : 'none';
+}
+
+// ================================================================
+// メッセージ表示
+// ================================================================
+function showMessage(msg) {
+  STATE.message = msg;
+  const card    = document.getElementById('message-card');
+  const content = document.getElementById('message-content');
+  const area    = document.getElementById('result-area');
+  if (msg) {
+    content.textContent = msg;
+    card.style.display = '';
+    area.style.display = '';
+  } else {
+    card.style.display = 'none';
+    if (Object.keys(STATE.checkResult).length === 0 &&
+        document.getElementById('processing-card').style.display === 'none') {
+      area.style.display = 'none';
+    }
+  }
+}
+
+// ================================================================
+// 初期化：configエンドポイントから設定を取得
+// ================================================================
+async function initConfig() {
+  if (!('Promise' in window)) {
+    STATE.unsupported = true;
+    document.getElementById('unsupported-msg').style.display = '';
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const data = await apiFetch('GET', API_CONFIG_PATH);
+
+    // 設定値をSTATEに反映
+    STATE.carriers          = data.available_carriers   || [];
+    STATE.retryInterval     = data.retry_interval       || 30000;
+    STATE.statuses          = data.statuses             || {};
+    STATE.updates           = data.updates              || [];
+    STATE.underMaintenance  = data.is_under_maintenance || false;
+    STATE.displayUpdateCount= data.display_update_count || 10;
+    STATE.imeiPostLimit     = data.imei_limit_count     || 20;
+    STATE.supportedImeiRBI  = data.supported_imei_rbi   || [];
+    STATE.isActivateReCAPTCHA = data.is_activate_recaptcha || false;
+    STATE.isDisableAppleLink  = data.is_disable_apple_link || false;
+    STATE.apiPath           = data.api_path             || '';
+    STATE.isDirect          = data.is_direct            || false;
+    STATE.captchaKey        = data.captcha_key          || '';
+
+    // UI更新
+    document.getElementById('imei-limit').textContent        = STATE.imeiPostLimit;
+    document.getElementById('imei-limit-display').textContent = STATE.imeiPostLimit;
+
+    // 対応キャリア名を表示
+    if (STATE.carriers.length > 0) {
+      document.getElementById('supported-carriers-text').textContent =
+        '対応キャリア: ' + STATE.carriers.map(c => c.name).join('、');
+    }
+
+    // メンテナンス中
+    if (STATE.underMaintenance) {
+      document.getElementById('maintenance-msg').style.display = '';
+    }
+
+    // キャリアチェックボックスを生成
+    renderCarrierCheckboxes();
+
+    // 更新情報を表示
+    renderUpdates();
+
+    // reCAPTCHAスクリプトを読み込む
+    if (STATE.isActivateReCAPTCHA && STATE.captchaKey) {
+      const script = document.createElement('script');
+      script.src = '//www.google.com/recaptcha/api.js?render=' + STATE.captchaKey;
+      document.head.appendChild(script);
+    }
+
+    // 未受取の予約がある場合は結果取得を開始
+    if (data.reservation) {
+      STATE.hash = data.reservation.hash || '';
+      if (STATE.hash) {
+        if (data.reservation.is_completed) {
+          retrieveResult();
+        } else {
+          showProcessing(true);
+          STATE.intervalId = setInterval(retrieveResult, STATE.retryInterval);
+        }
+      }
+    }
+
+    // URLフラグメント（#IMEI=...）からIMEIを読み込む
+    const fragment = window.location.hash.substr(1);
+    if (fragment) {
+      const params = {};
+      fragment.replace(/<[^>]+>/g, '').split('&').forEach(part => {
+        const eqIdx = part.indexOf('=');
+        if (eqIdx > 0) params[part.slice(0, eqIdx)] = part.slice(eqIdx + 1);
+      });
+      if (params['IMEI']) {
+        const textarea = document.getElementById('imei');
+        textarea.value = decodeURIComponent(params['IMEI']).replace(/,/g, '\n');
+        onImeiInput();
+        window.history.replaceState('', document.title, window.location.pathname);
+      }
+    }
+
+  } catch(err) {
+    const msg = err.response ? getErrorMessage(err.response) : 'サーバーに接続できませんでした。';
+    showMessage(msg);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ================================================================
+// キャリアチェックボックス
+// ================================================================
+function renderCarrierCheckboxes() {
+  const container = document.getElementById('carrier-checkboxes-container');
+  if (STATE.carriers.length === 0) {
+    container.style.display = 'none';
+    return;
+  }
+  container.style.display = 'flex';
+  container.innerHTML = '';
+
+  // LocalStorageから保存済み選択を読み込む
+  let savedCarriers = lsGet('selectedCarriers');
+  const isEmptySaved = !savedCarriers || savedCarriers.length === 0;
+
+  // 無効なキャリアキーを除去
+  if (savedCarriers && savedCarriers.length > 0) {
+    savedCarriers = savedCarriers.filter(key => STATE.carriers.some(c => c.key === key));
+    lsSet('selectedCarriers', savedCarriers);
+  }
+
+  STATE.checkCarriers = [];
+
+  STATE.carriers.forEach(carrier => {
+    const shouldCheck = carrier.disabled
+      ? false
+      : (isEmptySaved
+          ? carrier.default
+          : (savedCarriers && savedCarriers.includes(carrier.key)));
+
+    if (shouldCheck) STATE.checkCarriers.push(carrier.key);
+
+    const label = document.createElement('label');
+    label.className = 'carrier-checkbox-item';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = carrier.key;
+    checkbox.checked = shouldCheck;
+    checkbox.disabled = carrier.disabled;
+    checkbox.addEventListener('change', () => onCarrierChange(checkbox));
+    const span = document.createElement('span');
+    span.textContent = carrier.name;
+    label.appendChild(checkbox);
+    label.appendChild(span);
+    container.appendChild(label);
+  });
+
+  updateSubmitButton();
+}
+
+function onCarrierChange(checkbox) {
+  const key = checkbox.value;
+  if (checkbox.checked) {
+    if (!STATE.checkCarriers.includes(key)) STATE.checkCarriers.push(key);
+  } else {
+    STATE.checkCarriers = STATE.checkCarriers.filter(k => k !== key);
+  }
+  lsSet('selectedCarriers', STATE.checkCarriers);
+  updateSubmitButton();
+}
+
+// ================================================================
+// IMEI入力処理
+// ================================================================
+function onImeiInput() {
+  const textarea = document.getElementById('imei');
+  // 数字と改行以外を除去
+  textarea.value = textarea.value.replace(/[^\d\n]/g, '');
+
+  const { valid, invalid, count } = parseIMEIs(textarea.value);
+  const countEl   = document.getElementById('imei-count');
+  const invalidEl = document.getElementById('invalid-imei-text');
+
+  countEl.textContent = '\u00a0' + count + '\u00a0';
+
+  if (invalid.length > 0) {
+    countEl.className   = 'has-text-danger';
+    invalidEl.textContent = '無効なIMEI: ' + invalid.length + '件';
+    invalidEl.className = 'level-item has-text-danger';
+  } else {
+    countEl.className   = 'has-text-success';
+    invalidEl.textContent = '無効なIMEI: 0件';
+    invalidEl.className = 'level-item has-text-success';
+  }
+
+  updateSubmitButton();
+}
+
+function updateSubmitButton() {
+  const textarea = document.getElementById('imei');
+  const { valid, invalid, count } = parseIMEIs(textarea.value);
+  const btn = document.getElementById('submit-btn');
+  const isValid     = invalid.length === 0 && count > 0;
+  const hasCarriers = STATE.checkCarriers.length > 0;
+  const withinLimit = count <= STATE.imeiPostLimit;
+  btn.disabled = !(isValid && hasCarriers && withinLimit && !STATE.underMaintenance);
+}
+
+// ================================================================
+// IMEI送信
+// ================================================================
+async function submitIMEI() {
+  const textarea = document.getElementById('imei');
+  const { valid, invalid, count } = parseIMEIs(textarea.value);
+
+  showMessage('');
+  STATE.checkResult = {};
+  hideCheckResult();
+
+  if (invalid.length > 0 || count === 0) {
+    showMessage('IMEIを正しく入力してください。');
+    return;
+  }
+  if (STATE.checkCarriers.length === 0) {
+    showMessage('チェック対象が選択されていません。');
+    return;
+  }
+  if (count > STATE.imeiPostLimit) {
+    showMessage('入力されたIMEIが制限数より多いです。');
+    return;
+  }
+
+  const postData = {
+    imei: Object.keys(valid),
+    checkCarriers: STATE.checkCarriers,
+  };
+
+  setLoading(true);
+  try {
+    // reCAPTCHAトークンを付与
+    if (STATE.isActivateReCAPTCHA && STATE.captchaKey && typeof grecaptcha !== 'undefined') {
+      await new Promise(resolve => {
+        grecaptcha.ready(() => {
+          grecaptcha.execute(STATE.captchaKey, { action: 'submit' }).then(token => {
+            postData.recaptchaToken = token;
+            resolve();
+          });
+        });
+      });
+    }
+
+    const apiPath = STATE.apiPath || API_CONFIG_PATH.replace('config/', 'submit/');
+    const response = await apiFetch('POST', apiPath, postData);
+
+    if (response.error) {
+      showMessage(response.reason || 'エラーが発生しました。');
+    } else {
+      textarea.value = '';
+      onImeiInput();
+
+      if (STATE.isDirect) {
+        // 直接結果が返ってくるモード
+        STATE.checkResult = response.result || {};
+        STATE.processedAt = response.processed_at || '';
+        renderCheckResult();
+      } else {
+        // ハッシュで後から取得するモード
+        STATE.hash = response.hash || '';
+        if (STATE.hash) {
+          showProcessing(true);
+          STATE.intervalId = setInterval(retrieveResult, STATE.retryInterval);
+          retrieveResult();
+        }
+      }
+    }
+  } catch(err) {
+    const msg = err.response ? getErrorMessage(err.response) : 'ネットワークエラーが発生しました。';
+    showMessage(msg);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ================================================================
+// 結果取得（ポーリング）
+// ================================================================
+async function retrieveResult() {
+  showMessage('');
+  STATE.checkResult = {};
+  setLoading(true);
+  try {
+    const response = await apiFetch('GET', API_RETRIEVE_PATH + STATE.hash + '/');
+
+    if (response.error) {
+      showMessage(response.reason || 'エラーが発生しました。');
+      clearInterval(STATE.intervalId);
+      STATE.intervalId = null;
+      showProcessing(false);
+      document.getElementById('retry-container').style.display = '';
+    } else {
+      STATE.checkResult = response.result || {};
+      STATE.processedAt = response.processed_at || '';
+      clearInterval(STATE.intervalId);
+      STATE.intervalId = null;
+      STATE.hash = '';
+      showProcessing(false);
+      renderCheckResult();
+    }
+  } catch(err) {
+    const msg = err.response ? getErrorMessage(err.response) : 'ネットワークエラーが発生しました。';
+    showMessage(msg);
+    showProcessing(false);
+  } finally {
+    setLoading(false);
+  }
+}
+
+function retryRetrieve() {
+  document.getElementById('retry-container').style.display = 'none';
+  if (STATE.hash) {
+    showProcessing(true);
+    STATE.intervalId = setInterval(retrieveResult, STATE.retryInterval);
+    retrieveResult();
+  }
+}
+
+// ================================================================
+// 処理中表示
+// ================================================================
+function showProcessing(flag) {
+  document.getElementById('processing-card').style.display = flag ? '' : 'none';
+  if (flag) document.getElementById('result-area').style.display = '';
+}
+
+// ================================================================
+// チェック結果表示
+// ================================================================
+
+/** ステータスIDを表示文字列に変換 */
+function convertStatusIdToMark(statusId) {
+  return STATE.statuses[statusId] !== undefined ? STATE.statuses[statusId] : statusId;
+}
+
+/** ステータス文字列からCSSクラスを返す */
+function getStatusClass(mark) {
+  if (mark === '○' || mark === '◯') return 'status-ok';
+  if (mark === '×' || mark === '✕') return 'status-ng';
+  if (mark === '－' || mark === '-') return 'status-unknown';
+  return 'status-other';
+}
+
+function renderCheckResult() {
+  const card  = document.getElementById('check-result-card');
+  const area  = document.getElementById('result-area');
+  const thead = document.getElementById('result-thead');
+  const tbody = document.getElementById('result-tbody');
+  const processedAtEl = document.getElementById('processed-at-text');
+
+  if (Object.keys(STATE.checkResult).length === 0) {
+    card.style.display = 'none';
+    return;
+  }
+
+  // 処理日時
+  processedAtEl.textContent = STATE.processedAt ? '処理日時: ' + STATE.processedAt : '';
+
+  // ヘッダー行
+  thead.innerHTML = '';
+  const headerRow = document.createElement('tr');
+  const imeiTh = document.createElement('th');
+  imeiTh.textContent = 'IMEI';
+  headerRow.appendChild(imeiTh);
+  STATE.carriers.forEach(carrier => {
+    const th = document.createElement('th');
+    th.textContent = carrier.name;
+    headerRow.appendChild(th);
+  });
+  thead.appendChild(headerRow);
+
+  // データ行
+  tbody.innerHTML = '';
+  for (const imei in STATE.checkResult) {
+    const tr = document.createElement('tr');
+
+    // IMEI列
+    const imeiTd = document.createElement('td');
+    imeiTd.textContent = imei;
+    tr.appendChild(imeiTd);
+
+    // キャリア別ステータス列
+    STATE.carriers.forEach(carrier => {
+      const td = document.createElement('td');
+      td.style.textAlign = 'center';
+      const statusId = STATE.checkResult[imei][carrier.key];
+      const span = document.createElement('span');
+      span.className = 'status-badge';
+      if (statusId !== undefined && statusId !== null) {
+        const mark = convertStatusIdToMark(statusId);
+        span.textContent = mark;
+        span.classList.add(getStatusClass(mark));
+      } else {
+        span.textContent = 'N/A';
+        span.classList.add('status-unknown');
+      }
+      td.appendChild(span);
+      tr.appendChild(td);
+    });
+
+    tbody.appendChild(tr);
+  }
+
+  card.style.display = '';
+  area.style.display = '';
+}
+
+function hideCheckResult() {
+  document.getElementById('check-result-card').style.display = 'none';
+  if (document.getElementById('message-card').style.display === 'none' &&
+      document.getElementById('processing-card').style.display === 'none') {
+    document.getElementById('result-area').style.display = 'none';
+  }
+}
+
+// ================================================================
+// CSV出力
+// ================================================================
+function exportCSV() {
+  const csv = [['IMEI']];
+  STATE.carriers.forEach(c => csv[0].push(c.name));
+
+  for (const imei in STATE.checkResult) {
+    const row = ['"' + imei + '"'];
+    STATE.carriers.forEach(carrier => {
+      const statusId = STATE.checkResult[imei][carrier.key];
+      row.push(statusId !== undefined && statusId !== null
+        ? convertStatusIdToMark(statusId)
+        : 'N/A');
+    });
+    csv.push(row);
+  }
+
+  const csvData = csv.map(e => e.join(',')).join('\r\n');
+  const bom  = new Uint8Array([0xEF, 0xBB, 0xBF]);
+  const blob = new Blob([bom, csvData], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = 'IMEI_CHECK_RESULT_' + Math.floor(Date.now() / 1000) + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ================================================================
+// 更新情報表示
+// ================================================================
+function renderUpdates() {
+  const list  = document.getElementById('updates-list');
+  list.innerHTML = '';
+  const count = Math.min(STATE.updates.length, STATE.displayUpdateCount);
+  for (let i = 0; i < count; i++) {
+    const li = document.createElement('li');
+    li.textContent = STATE.updates[i];
+    list.appendChild(li);
+  }
+}
+
+// ================================================================
+// ナビゲーションバーのハンバーガーメニュー
+// ================================================================
+document.addEventListener('DOMContentLoaded', function() {
+  const burger = document.getElementById('navbar-burger');
+  if (burger) {
+    burger.addEventListener('click', function() {
+      const target = document.getElementById(burger.dataset.target);
+      burger.classList.toggle('is-active');
+      if (target) target.classList.toggle('is-active');
+    });
+  }
+
+  // アプリ初期化
+  initConfig();
+});
+</script>
+
+</body>
+</html>
